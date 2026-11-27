@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Конкурсы холдингов</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="layout">
+      <header>
+        <p class="eyebrow">ПОМОЩНИК</p>
+        <h1>Конкурсы холдингов</h1>
+        <p class="muted">Импорт закрытых конкурсов из Excel и просмотр карточек.</p>
+      </header>
+
+      <section class="panel import-panel">
+        <div>
+          <h2>Загрузить Excel</h2>
+          <p class="muted">Поддерживаются XLSX, XLS и CSV. Используется первый заполненный лист.</p>
+        </div>
+        <form id="upload-form">
+          <input id="file" name="file" type="file" accept=".xlsx,.xls,.csv" required />
+          <button type="submit">Загрузить в базу</button>
+        </form>
+        <p id="upload-message" class="message" aria-live="polite"></p>
+      </section>
+
+      <section class="panel">
+        <div class="table-heading">
+          <div>
+            <h2>База конкурсов</h2>
+            <p class="muted">Нажмите на строку, чтобы открыть карточку и при необходимости уточнить данные.</p>
+          </div>
+          <input id="search" type="search" placeholder="Поиск по холдингу, ссылке или статусу" />
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>№</th><th>Дата добавления</th><th>Холдинг</th><th>Окончание подачи</th><th>Статус</th><th>Причина статуса</th><th>Ссылка</th></tr></thead>
+            <tbody id="records"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="card-section" class="panel card-panel hidden">
+        <div class="table-heading">
+          <div><p class="eyebrow">КАРТОЧКА КОНКУРСА</p><h2 id="card-title">Конкурс</h2></div>
+          <button id="close-card" class="secondary" type="button">Закрыть</button>
+        </div>
+        <form id="card-form" class="card-grid"></form>
+        <div class="actions"><button id="save-card" type="button">Сохранить карточку</button><span id="save-message" class="message"></span></div>
+      </section>
+    </main>
+    <script src="/app.js"></script>
+  </body>
+</html>

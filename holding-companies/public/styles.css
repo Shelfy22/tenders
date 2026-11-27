@@ -1,0 +1,36 @@
+:root { font-family: Inter, Arial, sans-serif; color: #202b3e; background: #f3f6fb; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+.layout { width: min(1280px, calc(100% - 32px)); margin: 36px auto 64px; }
+header { margin: 0 0 24px; }
+h1, h2, p { margin-top: 0; }
+h1 { margin-bottom: 8px; font-size: 32px; }
+h2 { margin-bottom: 8px; font-size: 20px; }
+.eyebrow { color: #586bd8; font-size: 12px; font-weight: 800; letter-spacing: .12em; margin-bottom: 8px; }
+.muted { color: #64748b; margin-bottom: 0; }
+.panel { background: #fff; border: 1px solid #dfe5f1; border-radius: 16px; box-shadow: 0 8px 26px rgba(15, 23, 42, .06); padding: 24px; margin-bottom: 20px; }
+.import-panel { display: flex; gap: 28px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.import-panel form { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+button { border: 0; background: #5b6ee1; color: white; font-weight: 700; padding: 12px 18px; border-radius: 9px; cursor: pointer; }
+button.secondary { background: #edf0f5; color: #334155; }
+input, select, textarea { width: 100%; border: 1px solid #cfd7e6; border-radius: 8px; padding: 10px 12px; font: inherit; color: inherit; background: white; }
+input[type=file] { width: auto; }
+.message { min-height: 1.2em; color: #4157c7; font-size: 14px; }
+.table-heading { display: flex; gap: 20px; justify-content: space-between; align-items: flex-start; margin-bottom: 16px; }
+.table-heading input { max-width: 360px; }
+.table-wrap { overflow: auto; border: 1px solid #e2e8f0; border-radius: 10px; }
+table { border-collapse: collapse; width: 100%; min-width: 920px; font-size: 14px; }
+th, td { padding: 12px; border-bottom: 1px solid #e8edf5; text-align: left; vertical-align: top; }
+th { background: #f8fafc; white-space: nowrap; }
+tbody tr[data-id] { cursor: pointer; }
+tbody tr[data-id]:hover { background: #f0f4ff; }
+a { color: #4257cb; }
+.empty { text-align: center; color: #64748b; }
+.hidden { display: none; }
+.card-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+label { display: grid; gap: 7px; font-size: 14px; font-weight: 700; }
+label span { color: #34445e; }
+label.full { grid-column: 1 / -1; }
+textarea { resize: vertical; }
+.actions { display: flex; align-items: center; gap: 16px; margin-top: 20px; }
+@media (max-width: 720px) { .layout { width: min(100% - 20px, 1280px); margin-top: 20px; } .panel { padding: 16px; } .card-grid { grid-template-columns: 1fr; } .table-heading { flex-direction: column; } .table-heading input { max-width: none; } }

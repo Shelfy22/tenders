@@ -1,0 +1,31 @@
+services:
+  holding-postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${HOLDING_POSTGRES_DB:-holding_companies}
+      POSTGRES_USER: ${HOLDING_POSTGRES_USER:-holdings}
+      POSTGRES_PASSWORD: ${HOLDING_POSTGRES_PASSWORD:-holdings_password}
+    volumes:
+      - holding-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  holding-companies:
+    build: .
+    image: holding-companies:latest
+    restart: unless-stopped
+    depends_on:
+      holding-postgres:
+        condition: service_healthy
+    ports:
+      - "${HOLDING_APP_PORT:-5130}:4000"
+    environment:
+      PORT: "4000"
+      DATABASE_URL: postgresql://${HOLDING_POSTGRES_USER:-holdings}:${HOLDING_POSTGRES_PASSWORD:-holdings_password}@holding-postgres:5432/${HOLDING_POSTGRES_DB:-holding_companies}
+
+volumes:
+  holding-postgres-data:
