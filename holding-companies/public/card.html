@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Карточка конкурса холдинга</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="layout">
+      <a class="back-link" href="/">← К базе конкурсов</a>
+      <header>
+        <p class="eyebrow">КАРТОЧКА КОНКУРСА</p>
+        <h1 id="card-title">Загрузка…</h1>
+        <p id="card-meta" class="muted"></p>
+      </header>
+
+      <section class="panel">
+        <form id="card-form" class="card-grid"></form>
+        <div class="actions">
+          <button id="save-card" type="button">Сохранить карточку</button>
+          <span id="save-message" class="message" aria-live="polite"></span>
+        </div>
+      </section>
+    </main>
+    <script src="/card.js"></script>
+  </body>
+</html>

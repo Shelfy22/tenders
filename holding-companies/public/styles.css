@@ -25,6 +25,8 @@ th { background: #f8fafc; white-space: nowrap; }
 tbody tr[data-id] { cursor: pointer; }
 tbody tr[data-id]:hover { background: #f0f4ff; }
 a { color: #4257cb; }
+.card-link { font-weight: 700; white-space: nowrap; }
+.back-link { display: inline-block; margin-bottom: 20px; text-decoration: none; font-weight: 700; }
 .empty { text-align: center; color: #64748b; }
 .hidden { display: none; }
 .card-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
