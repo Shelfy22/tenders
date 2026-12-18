@@ -31,8 +31,14 @@ docker compose up -d --build
 
 ## n8n
 
-Для загрузки обработанного результата n8n может отправить JSON на:
+Контейнер сайта подключён к внешней сети `ai-net`, поэтому n8n может загрузить
+сформированный Excel напрямую по адресу:
 
-`POST /api/holdings/ingest`
+`POST http://holding-companies:4000/api/holdings/import`
 
-Тело запроса: один объект карточки или `{ "records": [ ... ] }`.
+В HTTP Request выберите `multipart/form-data` и передайте бинарное поле
+`data` как поле формы `file`. Готовый workflow лежит в
+`n8n_holding_companies_upload.json`.
+
+Для JSON вместо Excel доступен `POST /api/holdings/ingest`: тело запроса —
+один объект карточки или `{ "records": [ ... ] }`.

@@ -1,0 +1,672 @@
+{
+  "name": "ХК",
+  "nodes": [
+    {
+      "parameters": {
+        "postProcessAction": "nothing",
+        "format": "resolved",
+        "options": {
+          "customEmailConfig": "[\"ALL\"]",
+          "trackLastMessageId": true
+        }
+      },
+      "id": "7f882c56-30f3-4b28-8c89-5d77ddce4374",
+      "name": "IMAP - new incoming email",
+      "type": "n8n-nodes-base.emailReadImap",
+      "typeVersion": 2.1,
+      "position": [
+        -1792,
+        -144
+      ],
+      "notesInFlow": true,
+      "credentials": {
+        "imap": {
+          "id": "h5eg0sRVFcatRF5n",
+          "name": "a1@etm.spb.ru"
+        }
+      },
+      "notes": "Новые UID независимо от флага Seen. Для исторических писем есть отдельный backfill-файл; он должен быть активирован только временно. Никаких Mark as Read."
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "2ddb59c6-9546-49fa-8b30-c297dd40ec7e",
+      "name": "MVP - По одному письму (Loop Over Items)",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        -1552,
+        -144
+      ],
+      "notesInFlow": true,
+      "notes": "Batch Size=1: обработка по одному письму ВНУТРИ одного запуска. Встроенный IMAP Trigger всё равно может получить несколько писем в одном событии и может начать несколько исполнений. Для строгого глобального лимита 1 нужны отдельный IMAP-поллер и контроль запусков."
+    },
+    {
+      "parameters": {
+        "jsCode": "// n8n Code node: Run Once for All Items\n// The IMAP mailbox itself is a1@etm.spb.ru. For this incoming-mail test,\n// do not require the FROM address to be a1@etm.spb.ru.\nfunction emailAddress(value) {\n  if (!value) return '';\n  if (typeof value === 'string') return value;\n  if (Array.isArray(value)) return value.map(emailAddress).filter(Boolean).join(', ');\n  if (Array.isArray(value.value)) {\n    return value.value.map(v => v.address || v.name || '').filter(Boolean).join(', ');\n  }\n  return String(value.text || value.address || '');\n}\n\nfunction htmlToText(html) {\n  return String(html || '')\n    .replace(/<style\\b[^>]*>[\\s\\S]*?<\\/style>/gi, ' ')\n    .replace(/<script\\b[^>]*>[\\s\\S]*?<\\/script>/gi, ' ')\n    .replace(/<\\s*br\\s*\\/?>/gi, '\\n')\n    .replace(/<\\/(p|div|tr|li|h[1-6])\\s*>/gi, '\\n')\n    .replace(/<[^>]*>/g, ' ')\n    .replace(/&nbsp;|&#160;/gi, ' ')\n    .replace(/&amp;/gi, '&')\n    .replace(/&lt;/gi, '<')\n    .replace(/&gt;/gi, '>')\n    .replace(/&quot;/gi, '\"')\n    .replace(/&#39;/gi, \"'\")\n    .replace(/\\r\\n/g, '\\n')\n    .replace(/[ \\t]+\\n/g, '\\n')\n    .replace(/\\n{3,}/g, '\\n\\n')\n    .trim();\n}\n\nreturn $input.all().map((item, index) => {\n  const m = item.json || {};\n  const binary = item.binary || {};\n  const sender = emailAddress(m.from);\n  const recipient = emailAddress(m.to);\n  const plainText = m.textPlain || m.text || '';\n  const html = m.textHtml || m.html || '';\n  const bodyText = typeof plainText === 'string' && plainText.trim()\n    ? plainText\n    : htmlToText(html);\n  const attachments = Object.entries(binary).map(([key, value]) => ({\n    binaryKey: key,\n    fileName: value.fileName || key,\n    mimeType: value.mimeType || '',\n    fileSize: value.fileSize || null,\n  }));\n\n  return {\n    json: {\n      status: 'email_loaded',\n      sender,\n      recipient,\n      subject: m.subject || '',\n      sentDateTime: m.date || '',\n      messageId: String(m.messageId || m.messageID || m.metadata?.['message-id'] || m.headers?.['message-id'] || ''),\n      imapUid: m.attributes?.uid ?? null,\n      bodyText,\n      attachmentCount: attachments.length,\n      attachments,\n      note: 'Тест: отправитель не фильтруется. Письмо получено из IMAP-ящика a1@etm.spb.ru.',\n    },\n    ...(Object.keys(binary).length ? { binary } : {}),\n    pairedItem: { item: index },\n  };\n});\n"
+      },
+      "id": "15459695-2831-468a-b1b5-1659e30ae647",
+      "name": "01 - Email text and all files",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1296,
+        -144
+      ],
+      "notesInFlow": true,
+      "notes": "Исправлено: нет проверки from === a1. Входящие письма на a1 приходят ОТ других отправителей. Возвращает item с текстом и бинарными вложениями."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Принимаем только файл BID<номер>.PDF.\n// Размер файла и длина извлечённого текста НЕ влияют на выбор.\n// Памятки, типовые договоры и прочие документы не передаются в сервис ХК.\nconst email = $input.first();\nif (!email) throw new Error('Письмо не получено из IMAP');\nconst binary = email.binary || {};\nconst files = Object.entries(binary).map(([key, data]) => ({\n  key,\n  data,\n  fileName: String(data?.fileName || key).split(/[\\\\/]/).pop().trim()\n}));\nfunction bidId(fileName) {\n  // Допускаем BID2000526719.PDF, BID_2000526719.pdf и BID2000526719 (1).pdf.\n  const match = /^BID[ _-]*(\\d{7,15})(?:\\s*\\(\\d+\\))?\\.pdf$/i.exec(fileName);\n  return match ? match[1] : null;\n}\nconst bids = files.map(f => ({...f, tenderId: bidId(f.fileName)})).filter(f => f.tenderId);\nif (!bids.length) {\n  return [{json:{kind:'skip_no_bid',status:'skipped',messageId:email.json?.messageId || '',\n    reason:'Не найден обязательный BID<номер>.PDF',\n    attachments:files.map(f=>f.fileName)},pairedItem:{item:0}}];\n}\nconst ids = [...new Set(bids.map(f => f.tenderId))];\nif (ids.length > 1) {\n  return [{json:{kind:'skip_multiple_bids',status:'skipped',messageId:email.json?.messageId || '',\n    reason:'Несколько BID для разных тендеров: '+ids.join(', '),\n    attachments:files.map(f=>f.fileName)},pairedItem:{item:0}}];\n}\nconst selected = bids[0];\nreturn [{\n  json: {\n    kind: 'bid_pdf',\n    tenderId: selected.tenderId,\n    fileName: selected.fileName,\n    extension: 'pdf',\n    mimeType: selected.data?.mimeType || 'application/pdf',\n    selectedBinaryKey: selected.key,\n    attachmentCount: files.length,\n    skippedAttachments: files.filter(f=>f.key!==selected.key).map(f=>f.fileName),\n    selectionRule: 'BID<7-15 digits>.PDF',\n    messageId: email.json?.messageId || ''\n  },\n  binary: {data: selected.data},\n  pairedItem: {item: 0}\n}];"
+      },
+      "id": "d02ced72-d580-4e98-a488-33eee65d675a",
+      "name": "02 - Выбрать только BID PDF",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1056,
+        -144
+      ],
+      "notesInFlow": true,
+      "notes": "Выбирает единственный BID<номер>.PDF по имени (не по размеру). Договор и памятка исключены. Если BID не найден или BID для разных конкурсов — ошибка без POST."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "473a80c3-fb89-434b-b4ba-fd680a8fd445",
+              "leftValue": "={{ $json.kind }}",
+              "rightValue": "bid_pdf",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "bdff11ef-b99b-4423-94c8-66fc4bb5f8b6",
+      "name": "MVP - Есть один BID PDF?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -832,
+        -144
+      ],
+      "notesInFlow": true,
+      "notes": "Если BID PDF не найден, не отправляем вызов в сервис, помеченное уже прочитанным письмо пропускается, цикл продолжает со следующим."
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "options": {}
+      },
+      "id": "6c380a7e-c4bd-41a9-95b0-5fa1018d3191",
+      "name": "04 - PDF to text",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        -608,
+        -144
+      ],
+      "alwaysOutputData": true,
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Принимаем исходный ID из имени BID, даже когда в имени удалён разделитель \"/\".\n// Например: BID10928031.PDF -> номер конкурса в PDF \"1092803/1\".\n// Защита от подмены сохраняется: сравниваем все цифры в том же порядке.\nconst email = $('01 - Email text and all files').itemMatching(0).json || {};\nconst selected = $('02 - Выбрать только BID PDF').itemMatching(0).json || {};\nconst messageId = String(email.messageId || '').trim();\n// Do NOT silently use a random ID or bare IMAP UID: UID is not globally stable.\nif (!messageId) throw new Error('В письме нет Message-ID: невозможно сформировать безопасный idempotencyKey. Проверьте IMAP Resolved и заголовки.');\nconst idempotencyKey = 'mailbox:' + messageId;\nconst fileId = String(selected.tenderId || '').trim();\nif (!/^\\d{7,15}$/.test(fileId)) {\n  throw new Error('Не удалось получить номер конкурса из имени BID: ' + String(selected.fileName || ''));\n}\nconst parts = [];\nfor (const item of $input.all()) {\n  const j = item.json || {};\n  if (j.error) throw new Error('Ошибка извлечения текста из ' + selected.fileName + ': ' + JSON.stringify(j.error));\n  const txt = j.text ?? j.data ?? j.content ?? '';\n  if (typeof txt === 'string' && txt.trim()) parts.push(txt.trim());\n}\nlet attachmentText = parts.join('\\n\\n').trim();\nif (!attachmentText) {\n  throw new Error('BID ' + selected.fileName + ' найден, но текст из PDF не извлечён. Нужен OCR либо исправление парсера. POST /jobs не выполнялся.');\n}\nconst normalizeId = (v) => String(v || '').replace(/[^0-9]/g, '');\n// Название поля, а не случайный номер из товарной таблицы.\nconst labeled = [...attachmentText.matchAll(/Номер\\s+конкурс[а-я]*\\s*[:№-]?\\s*(\\d{7,15}(?:\\s*\\/\\s*\\d{1,4})?)/gi)]\n  .map(m => m[1].replace(/\\s+/g, ''));\nconst mismatched = labeled.find(value => normalizeId(value) !== fileId);\nif (mismatched) {\n  throw new Error('Номер конкурса в BID (' + mismatched + ') не совпадает с номером в имени файла (' + fileId + ') даже после удаления разделителей. POST /jobs не выполнялся.');\n}\n// Когда PDF содержит номер со слешем, сохраняем его в каноническом виде.\n// Если в PDF номер не указан, при наличии сравнимого номера используем тему письма.\nconst subjectMatch = /\\bконкурс[а-я]*\\s*[№#:]*\\s*(\\d{7,15}(?:\\s*\\/\\s*\\d{1,4})?)/i.exec(String(email.subject || ''));\nconst subjectId = subjectMatch ? subjectMatch[1].replace(/\\s+/g, '') : '';\nlet tenderId = fileId;\nlet tenderIdSource = 'filename';\nif (labeled.length) {\n  tenderId = labeled[0];\n  tenderIdSource = 'BID PDF';\n} else if (subjectId && normalizeId(subjectId) === fileId) {\n  tenderId = subjectId;\n  tenderIdSource = 'email subject';\n}\nconst maxLength = 500000;\nconst truncated = attachmentText.length > maxLength;\nif (truncated) attachmentText = attachmentText.slice(0, maxLength);\nconst warnings = [];\nif (truncated) warnings.push('Текст BID сокращён до 500000 символов.');\nif (selected.skippedAttachments?.length) warnings.push('Пропущены вложения: ' + selected.skippedAttachments.join(', '));\nreturn [{\n  json: {\n    tenderId,\n    idempotencyKey,\n    messageId,\n    emailText: String(email.bodyText || ''),\n    attachmentName: String(selected.fileName || ''),\n    attachmentText,\n    receivedAt: email.sentDateTime || new Date().toISOString(),\n    _debug: {\n      sender: email.sender || '',\n      subject: email.subject || '',\n      emailMessageId: email.messageId || '',\n      selectedAttachment: selected.fileName,\n      ignoredAttachments: selected.skippedAttachments || [],\n      extractedTextLength: attachmentText.length,\n      tenderIdInFilename: fileId,\n      tenderIdSource,\n      tenderIdVerifiedInBid: labeled.some(value => normalizeId(value) === fileId),\n      warnings\n    }\n  },\n  pairedItem: { item: 0 }\n}];"
+      },
+      "id": "1fc7e078-e7d8-4be7-a590-8cef33bee7f0",
+      "name": "07 - BID → POST body",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -352,
+        -144
+      ],
+      "notesInFlow": true,
+      "notes": "Формирует стабильный idempotencyKey = mailbox:<Message-ID>, проверяя его наличие. Если отсутствует — fail-closed, а не случайный UUID."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://holding-companies-api:8000/jobs",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ tenderId: $json.tenderId, idempotencyKey: $json.idempotencyKey, emailText: $json.emailText, attachmentName: $json.attachmentName, attachmentText: $json.attachmentText, receivedAt: $json.receivedAt }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "dba48f91-2f0d-4c39-bce5-a1408eb66491",
+      "name": "08 - HK POST jobs",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -80,
+        -144
+      ],
+      "notesInFlow": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "Fs01jaHLh8hHRULa",
+          "name": "tenders xk"
+        }
+      },
+      "notes": "ХК сохраняет job в holding_company_jobs, возвращает прежний jobId на повторный idempotencyKey; воркер самостоятельно создает /XK/<номер>.xlsx. Ошибка POST оставляет исполнение FAILED — нужен контроль и повторный backfill."
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $input.first()?.json || {};\nif (!response.jobId) throw new Error('POST /jobs не вернул jobId: '+JSON.stringify(response));\nconst input = $('07 - BID → POST body').itemMatching(0).json || {};\nreturn [{json:{status:'accepted_by_hk', jobId:String(response.jobId), jobStatus:response.status || 'queued', tenderId:input.tenderId, idempotencyKey:input.idempotencyKey, messageId:input.messageId, note:'Воркер ХК сделает Excel автоподбора и загрузит на Яндекс.Диск; общий Excel формируется отдельным workflow.'}, pairedItem:{item:0}}];"
+      },
+      "id": "7897ccb0-2887-4438-8137-e929fcfa4628",
+      "name": "09 - Очередь ХК: итог письма",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        176,
+        -144
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      },
+      "id": "e73d032c-6edb-460f-849a-99ff2ce4d15f",
+      "name": "01 - Каждые 15 минут",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -1824,
+        480
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  job_id::text AS job_id,\n  tender_id AS \"Номер тендера\",\n  COALESCE(result_json #>> '{fields,proposalStartDate,value}', result_json #>> '{fields,proposalStartDate}', '') AS \"Дата начала подачи предложения\",\n  COALESCE(result_json #>> '{fields,proposalEndDate,value}', result_json #>> '{fields,proposalEndDate}', '') AS \"Дата окончания подачи предложения\",\n  COALESCE(result_json #>> '{fields,holdingCompany,value}', result_json #>> '{fields,holdingCompany}', '') AS \"Название холдинга\",\n  COALESCE(result_json #>> '{fields,supplyConditions,value}', result_json #>> '{fields,supplyConditions}', '') AS \"Условия поставки\",\n  COALESCE(result_json #>> '{fields,sourceUrl,value}', result_json #>> '{fields,sourceUrl}', '') AS \"Ссылка\",\n  COALESCE(result_json #>> '{fields,paymentDelay,value}', result_json #>> '{fields,paymentDelay}', '') AS \"Отсрочка оплаты\",\n  COALESCE(result_json #>> '{fields,tenderStatus,value}', result_json #>> '{fields,tenderStatus}', '') AS \"Статус тендера\",\n  COALESCE(result_json #>> '{fields,tenderStatusReason,value}', result_json #>> '{fields,tenderStatusReason}', '') AS \"Причина статуса\",\n  COALESCE(result_json #>> '{fields,tenderStatusNote,value}', result_json #>> '{fields,tenderStatusNote}', '') AS \"Примечание к статусу\",\n  COALESCE(result_json #>> '{fields,deliveryNote,value}', result_json #>> '{fields,deliveryNote}', '') AS \"Примечание к поставке\",\n  COALESCE(report_yandex_path, '') AS \"Путь к автоподбору\"\nFROM holding_company_jobs\nWHERE status = 'completed' AND card_reported_at IS NULL\nORDER BY finished_at, job_id\nLIMIT 500;",
+        "options": {}
+      },
+      "id": "e579deaf-a254-47d6-8fd6-9f406794144d",
+      "name": "02 - PostgreSQL: готовые карточки",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -1584,
+        480
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "B4rAYhhyBI6RQmNo",
+          "name": "Postgres account(tenders)"
+        }
+      },
+      "notes": "Укажите credential PostgreSQL микросервиса ХК. SELECT берёт только 500 готовых невыгруженных карточек. Структура SQL взята из описания API, схему перед запуском проверить."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Run Once for All Items. One row per job; drop job_id from XLSX columns.\nconst rows=$input.all();\nconst columns=[\n 'Номер тендера','Дата начала подачи предложения','Дата окончания подачи предложения',\n 'Название холдинга','Условия поставки','Ссылка','Отсрочка оплаты',\n 'Статус тендера','Причина статуса','Примечание к статусу',\n 'Примечание к поставке','Путь к автоподбору'\n];\nreturn rows.map((item,index)=>{\n const row={};\n for (const column of columns){\n  const value=item.json[column];\n  const safe=String(value===null||value===undefined?'':value).replace(/;/g,':');\n  // Excel formula injection protection; URLs remain strings, not expressions.\n  row[column]=/^[=+@\\t\\r]/.test(safe)?(\"'\"+safe):safe;\n }\n return {json:row, pairedItem:{item:index}};\n});"
+      },
+      "id": "9fbc82fd-aa15-42e6-addb-9e4e06c74fd6",
+      "name": "03 - Строки Excel: фиксированные колонки",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1344,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "xlsx",
+        "options": {
+          "compression": true,
+          "fileName": "={{ 'ХК_Карточки_' + $now.setZone('Europe/Moscow').toFormat('yyyy-LL-dd_HH-mm-ss') + '.xlsx' }}",
+          "headerRow": true,
+          "sheetName": "Карточки ХК"
+        }
+      },
+      "id": "23aedcff-f844-4ee3-bebf-91a7e1e0f86f",
+      "name": "04 - Общий Excel XLSX",
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1,
+      "position": [
+        -1104,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const item=$input.first();\nif (!item?.binary?.data) throw new Error('Convert to File не вернул XLSX');\nconst data={...item.binary.data};\nconst fileName=String(data.fileName || '');\nif (!fileName) throw new Error('В Binary XLSX отсутствует fileName; нельзя безопасно создавать отчёт без уникального имени');\nif (!/^[^/\\\\]+\\.xlsx$/i.test(fileName)) throw new Error('Неверное имя XLSX: '+fileName);\nreturn [{json:{fileName,diskPath:'disk:/XK/'+fileName},binary:{data},pairedItem:{item:0}}];"
+      },
+      "id": "8cd6f8f5-b52f-4199-85dc-21b911fb61a9",
+      "name": "05 - Имя файла и путь /XK",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -864,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ 'https://cloud-api.yandex.net/v1/disk/resources/upload?path=' + encodeURIComponent($json.diskPath) + '&overwrite=false' }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "yandexOAuth2Api",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "7c6403c5-1040-4edf-abd6-92ad18febde4",
+      "name": "06 - Я.Диск: получить upload URL",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -624,
+        480
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "Fs01jaHLh8hHRULa",
+          "name": "tenders xk"
+        },
+        "yandexOAuth2Api": {
+          "id": "94Bj5nolaRYjs5jp",
+          "name": "erofeev_dk@etm.ru"
+        }
+      },
+      "notes": "Используется OAuth credential Яндекс.Диска. Путь disk:/XK/ХК_Карточки_дата-время.xlsx. Папка XK должна существовать."
+    },
+    {
+      "parameters": {
+        "jsCode": "const response=$input.first()?.json || {};\nconst href=String(response.href || '');\nif (!/^https:\\/\\//.test(href)) throw new Error('Яндекс.Диск не вернул URL: '+JSON.stringify(response));\nconst file=$('05 - Имя файла и путь /XK').first();\nif (!file?.binary?.data) throw new Error('Потерян binary Excel');\nreturn [{json:{...file.json,uploadUrl:href},binary:{data:file.binary.data},pairedItem:{item:0}}];"
+      },
+      "id": "8326889d-3366-4c14-8049-880b6906c76c",
+      "name": "07 - Собрать файл и ссылку",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -384,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ $json.uploadUrl }}",
+        "sendBody": true,
+        "contentType": "binaryData",
+        "inputDataFieldName": "data",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text",
+              "outputPropertyName": "uploadResponse"
+            }
+          },
+          "timeout": 120000
+        }
+      },
+      "id": "41099388-eef7-4321-bc84-f5f0a52ff152",
+      "name": "08 - Я.Диск: загрузка общего Excel",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -144,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE holding_company_jobs\nSET card_reported_at = NOW(), updated_at = NOW()\nWHERE status = 'completed'\n  AND card_reported_at IS NULL\n  AND job_id::text = ANY(string_to_array($1, ','))\nRETURNING job_id::text AS job_id, card_reported_at;",
+        "options": {
+          "queryReplacement": "={{ [$('02 - PostgreSQL: готовые карточки').all().map(item => String(item.json.job_id)).join(',')] }}"
+        }
+      },
+      "id": "3fe6fef8-d145-4d2b-b1c1-da6eddd125e1",
+      "name": "09 - PostgreSQL: отметить только загруженные",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        96,
+        480
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "B4rAYhhyBI6RQmNo",
+          "name": "Postgres account(tenders)"
+        }
+      },
+      "notes": "Выполняется ТОЛЬКО после успешного PUT. SQL отмечает только job_id конкретного снимка SELECT. Выберите тот же PostgreSQL credential что в ноде 02."
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -1824,
+        656
+      ],
+      "id": "4a3cfc0d-66cb-433d-a68e-247dadf96626",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "id": "holding-site-upload",
+      "name": "10 - Сайт ХК: загрузить Excel",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -864,
+        640
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://holding-companies:4000/api/holdings/import",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "file",
+              "inputDataFieldName": "data"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 120000
+        }
+      }
+    },
+    {
+      "id": "holding-site-merge",
+      "name": "11 - Сайт и Я.Диск: обе загрузки",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        96,
+        600
+      ],
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition",
+        "options": {}
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "IMAP - new incoming email": {
+      "main": [
+        [
+          {
+            "node": "MVP - По одному письму (Loop Over Items)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MVP - По одному письму (Loop Over Items)": {
+      "main": [
+        [],
+        [
+          {
+            "node": "01 - Email text and all files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "01 - Email text and all files": {
+      "main": [
+        [
+          {
+            "node": "02 - Выбрать только BID PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "02 - Выбрать только BID PDF": {
+      "main": [
+        [
+          {
+            "node": "MVP - Есть один BID PDF?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MVP - Есть один BID PDF?": {
+      "main": [
+        [
+          {
+            "node": "04 - PDF to text",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "MVP - По одному письму (Loop Over Items)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "04 - PDF to text": {
+      "main": [
+        [
+          {
+            "node": "07 - BID → POST body",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "07 - BID → POST body": {
+      "main": [
+        [
+          {
+            "node": "08 - HK POST jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "08 - HK POST jobs": {
+      "main": [
+        [
+          {
+            "node": "09 - Очередь ХК: итог письма",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "09 - Очередь ХК: итог письма": {
+      "main": [
+        [
+          {
+            "node": "MVP - По одному письму (Loop Over Items)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "01 - Каждые 15 минут": {
+      "main": [
+        [
+          {
+            "node": "02 - PostgreSQL: готовые карточки",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "02 - PostgreSQL: готовые карточки": {
+      "main": [
+        [
+          {
+            "node": "03 - Строки Excel: фиксированные колонки",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "03 - Строки Excel: фиксированные колонки": {
+      "main": [
+        [
+          {
+            "node": "04 - Общий Excel XLSX",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "04 - Общий Excel XLSX": {
+      "main": [
+        [
+          {
+            "node": "05 - Имя файла и путь /XK",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "10 - Сайт ХК: загрузить Excel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "05 - Имя файла и путь /XK": {
+      "main": [
+        [
+          {
+            "node": "06 - Я.Диск: получить upload URL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "06 - Я.Диск: получить upload URL": {
+      "main": [
+        [
+          {
+            "node": "07 - Собрать файл и ссылку",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "07 - Собрать файл и ссылку": {
+      "main": [
+        [
+          {
+            "node": "08 - Я.Диск: загрузка общего Excel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "08 - Я.Диск: загрузка общего Excel": {
+      "main": [
+        [
+          {
+            "node": "11 - Сайт и Я.Диск: обе загрузки",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "02 - PostgreSQL: готовые карточки",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "10 - Сайт ХК: загрузить Excel": {
+      "main": [
+        [
+          {
+            "node": "11 - Сайт и Я.Диск: обе загрузки",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "11 - Сайт и Я.Диск: обе загрузки": {
+      "main": [
+        [
+          {
+            "node": "09 - PostgreSQL: отметить только загруженные",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "d4d31e20-986a-4b71-be9c-fec69194234f",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "1af159141d995153015a34099dbbec8b3b0f9b0c2c0d3b0e0b2ceec2d7800f6a"
+  },
+  "nodeGroups": [],
+  "id": "HGcLhVfcN2OQ8kLz",
+  "tags": []
+}

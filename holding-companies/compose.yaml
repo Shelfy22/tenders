@@ -26,6 +26,14 @@ services:
     environment:
       PORT: "4000"
       DATABASE_URL: postgresql://${HOLDING_POSTGRES_USER:-holdings}:${HOLDING_POSTGRES_PASSWORD:-holdings_password}@holding-postgres:5432/${HOLDING_POSTGRES_DB:-holding_companies}
+    networks:
+      - default
+      - n8n-network
 
 volumes:
   holding-postgres-data:
+
+networks:
+  n8n-network:
+    external: true
+    name: ${N8N_DOCKER_NETWORK:-ai-net}
